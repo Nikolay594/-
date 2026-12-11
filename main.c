@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stddef.h>
 #include <locale.h>
+#include <string.h>
 
 #define N 5
 #define M 3
@@ -26,15 +27,7 @@ typedef struct {
     float value;
 } Incident;
 
-static const Series TEST_SERIES[M] = {
-    { "API", { 43.7f, 44.2f, 44.7f, 50.6f, 51.1f } },
-    { "GPU", { 53.8f, 57.2f, 55.2f, 53.2f, 51.2f } },
-    { "WEB", { 32.0f, 31.3f, 30.6f, 35.2f, 34.5f } }
-};
-
-static const int TEST_TIMES[N] = { 1, 2, 3, 4, 5 };
-
-static int read_series(Series series[M], int times[N]);
+static int read_series(const char *filename, Series series[M], int times[N]);
 static float compute_q(const Series *s, int i, int k);
 static StateCode classify_state(float q, float limit);
 static const char* state_name(StateCode s);
@@ -55,8 +48,8 @@ int main(void) {
     printf("Программа контроля облачной инфраструктуры.\n");
     printf("Анализ телеметрии компонентов API, GPU, WEB.\n\n");
 
-    if (!read_series(series, times)) {
-        printf("Ошибка чтения данных.\n");
+    if (!read_series("telemetry.txt", series, times)) {
+        printf("Ошибка чтения данных из файла telemetry.txt.\n");
         return 1;
     }
 
@@ -94,20 +87,98 @@ int main(void) {
     return 0;
 }
 
-static int read_series(Series series[M], int times[N]) {
-    int c;
-    int i;
-
-    if (series == NULL || times == NULL) {
+static int read_series(const char *filename, Series series[M], int times[N]) {
+    FILE *f = fopen(filename, "r");
+    if (!f) {
+        printf("Не удалось открыть файл %s\n", filename);
         return 0;
     }
 
-    for (c = 0; c < M; c++) {
-        series[c] = TEST_SERIES[c];
+    const char *names[M] = { "API", "GPU", "WEB" };
+    int filled[M][N] = {0};
+    int total_records = 0;
+    char line[256];
+    int line_num = 0;
+
+    for (int c = 0; c < M; c++) {
+        series[c].name = names[c];
+        for (int i = 0; i < N; i++) {
+            series[c].x[i] = 0.0f;
+        }
+    }
+    for (int i = 0; i < N; i++) {
+        times[i] = 0;
     }
 
-    for (i = 0; i < N; i++) {
-        times[i] = TEST_TIMES[i];
+    while (fgets(line, sizeof(line), f)) {
+        line_num++;
+        int only_space = 1;
+        for (char *p = line; *p; p++) {
+            if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') {
+                only_space = 0;
+                break;
+            }
+        }
+        if (only_space) continue;
+
+        char comp[32];
+        int t;
+        float x;
+        int n = sscanf(line, "%31s %d %f", comp, &t, &x);
+        if (n != 3) {
+            printf("Ошибка в строке %d: неверный формат записи (ожидается: <компонент> <T> <X>)\n", line_num);
+            fclose(f);
+            return 0;
+        }
+
+        if (t < 1 || t > N) {
+            printf("Ошибка в строке %d: время T=%d вне диапазона 1..%d\n", line_num, t, N);
+            fclose(f);
+            return 0;
+        }
+
+        int c = -1;
+        for (int i = 0; i < M; i++) {
+            if (strcmp(comp, names[i]) == 0) {
+                c = i;
+                break;
+            }
+        }
+        if (c < 0) {
+            printf("Ошибка в строке %d: неизвестный компонент '%s'\n", line_num, comp);
+            fclose(f);
+            return 0;
+        }
+
+        if (filled[c][t - 1]) {
+            printf("Ошибка в строке %d: дублирующая запись для компонента %s в время T=%d\n", line_num, comp, t);
+            fclose(f);
+            return 0;
+        }
+
+        filled[c][t - 1] = 1;
+        series[c].x[t - 1] = x;
+        times[t - 1] = t;
+        total_records++;
+    }
+
+    fclose(f);
+
+    if (total_records == 0) {
+        printf("Ошибка: файл пуст или не содержит корректных записей\n");
+        return 0;
+    }
+
+    if (total_records != M * N) {
+        printf("Ошибка: ожидалось %d записей, получено %d\n", M * N, total_records);
+        for (int c = 0; c < M; c++) {
+            for (int i = 0; i < N; i++) {
+                if (!filled[c][i]) {
+                    printf("  Отсутствует: компонент %s, T=%d\n", names[c], i + 1);
+                }
+            }
+        }
+        return 0;
     }
 
     return 1;

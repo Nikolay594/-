@@ -95,7 +95,6 @@ typedef struct {
 
 ### 4. Блок-схема
 
-> Примечание: при необходимости обновите изображение блок-схемы под актуальную логику чтения через `fscanf` / `fgetc` из `telemetry.txt`.
 
 <img width="1298" height="6292" alt="scheme" src="https://github.com/user-attachments/assets/32aab271-7c79-43bb-941d-97f4b83667f5" />
 

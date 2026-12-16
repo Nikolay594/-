@@ -1,178 +1,172 @@
+#define _CRT_SECURE_NO_DEPRECATE
+
 #include <stdio.h>
-#include <stddef.h>
-#include <locale.h>
 #include <string.h>
+#include <locale.h>
 
 #define N 5
 #define M 3
 #define K 2
 #define L 1.0f
 #define EPS 1e-6f
-
-typedef enum {
-    STATE_DECREASE = -1,
-    STATE_NORMAL   =  0,
-    STATE_INCREASE =  1
-} StateCode;
+#define NAME_LEN 16
+#define DATA_FILE "telemetry.txt"
+#define STATE_DECREASE -1
+#define STATE_NORMAL 0
+#define STATE_INCREASE 1
 
 typedef struct {
-    const char* name;
-    float x[N];
+    char name[NAME_LEN];    /* код компонента */
+    float x[N];             /* массив значений метрики */
 } Series;
 
 typedef struct {
-    int time;
-    int component;
-    StateCode type;
-    float value;
+    int time;               /* номер отсчёта */
+    int component;          /* индекс компонента с отклонением */
+    int type;               /* код состояния компонента */
+    float value;            /* значение показателя Q */
 } Incident;
 
-static int read_series(const char *filename, Series series[M], int times[N]);
-static float compute_q(const Series *s, int i, int k);
-static StateCode classify_state(float q, float limit);
-static const char* state_name(StateCode s);
-static int check_incidents(const Series series[M], const int times[N],
-                           Incident *out_incidents, int max_incidents);
+int read_series(const char *filename, Series series[M], int times[N]);
+float compute_q(const Series *ptr_series, int index, int k);
+int classify_state(float q, float limit);
+const char *state_name(int state);
+int check_incidents(const Series series[M], const int times[N],
+                    Incident *ptr_incidents, int max_incidents);
 
 int main(void) {
-    Series series[M];
-    int times[N];
-    Incident incidents[M * N];
-    int inc_count = 0;
-    int c, i;
-    float q;
-    StateCode st;
+    Series series[M];       /* телеметрия компонентов */
+    int times[N];           /* номера отсчётов времени */
+    Incident incidents[M * N];  /* список зафиксированных инцидентов */
+    int inc_count, c, i;    /* число инцидентов и счётчики циклов */
+    float q;                /* производный показатель Q */
+    int st;                 /* код состояния компонента */
 
-    setlocale(LC_ALL, "");
+    setlocale(LC_CTYPE, "RUS");
 
     printf("Программа контроля облачной инфраструктуры.\n");
-    printf("Анализ телеметрии компонентов API, GPU, WEB.\n\n");
+    printf("Назначение: анализ телеметрии компонентов API, GPU, WEB из файла %s.\n\n", DATA_FILE);
 
-    if (!read_series("telemetry.txt", series, times)) {
-        printf("Ошибка чтения данных из файла telemetry.txt.\n");
+    if (!read_series(DATA_FILE, series, times)) {
+        printf("Ошибка чтения данных из файла %s.\n", DATA_FILE);
         return 1;
     }
 
     printf("Производный показатель Q[i] = X[i] - X[i-%d], L = %.1f\n\n", K, L);
     printf("Состояния: Q < -L -> СНИЖЕНИЕ; |Q| <= L -> НОРМА; Q > L -> РОСТ.\n");
-    printf("Правило инцидента: Incident(t) = (state_API != НОРМА) OR "
-           "(state_GPU != НОРМА) OR (state_WEB != НОРМА).\n\n");
+    printf("Правило инцидента: Incident(t) = (state_API != НОРМА) OR (state_GPU != НОРМА) OR (state_WEB != НОРМА).\n\n");
 
     for (c = 0; c < M; c++) {
         printf("Компонент %s:\n", series[c].name);
         for (i = K; i < N; i++) {
             q = compute_q(&series[c], i, K);
             st = classify_state(q, L);
-
             printf("  t=%d  X[i]=%.2f  X[i-k]=%.2f  Q=%.2f  %s\n",
-                   times[i], series[c].x[i], series[c].x[i - K],
-                   q, state_name(st));
+                   times[i], series[c].x[i], series[c].x[i - K], q, state_name(st));
         }
         printf("\n");
     }
 
     inc_count = check_incidents(series, times, incidents, M * N);
-
-    printf("Зафиксировано инцидентов (временных точек с отклонением "
-           "хотя бы у одного компонента): %d\n", inc_count);
+    printf("Зафиксировано инцидентов (временных точек с отклонением хотя бы у одного компонента): %d\n", inc_count);
 
     for (i = 0; i < inc_count; i++) {
         printf("  t=%d: компонент %s, Q=%.2f, состояние %s\n",
-               incidents[i].time,
-               series[incidents[i].component].name,
-               incidents[i].value,
-               state_name(incidents[i].type));
+               incidents[i].time, series[incidents[i].component].name,
+               incidents[i].value, state_name(incidents[i].type));
     }
 
     return 0;
 }
 
-static int read_series(const char *filename, Series series[M], int times[N]) {
-    FILE *f = fopen(filename, "r");
-    if (!f) {
+
+int read_series(const char *filename, Series series[M], int times[N]) {
+    FILE *file;
+    const char *names[M] = { "API", "GPU", "WEB" };
+    int filled[M][N] = { 0 };
+    char comp[NAME_LEN];
+    int total_records, record_num, c, i, t, ch;
+    float x;
+
+    if (filename == NULL || series == NULL || times == NULL) {
+        return 0;
+    }
+
+    file = fopen(filename, "r");
+    if (file == NULL) {
         printf("Не удалось открыть файл %s\n", filename);
         return 0;
     }
 
-    const char *names[M] = { "API", "GPU", "WEB" };
-    int filled[M][N] = {0};
-    int total_records = 0;
-    char line[256];
-    int line_num = 0;
-
-    for (int c = 0; c < M; c++) {
-        series[c].name = names[c];
-        for (int i = 0; i < N; i++) {
+    for (c = 0; c < M; c++) {
+        strcpy(series[c].name, names[c]);
+        for (i = 0; i < N; i++) {
             series[c].x[i] = 0.0f;
         }
     }
-    for (int i = 0; i < N; i++) {
+    for (i = 0; i < N; i++) {
         times[i] = 0;
     }
 
-    while (fgets(line, sizeof(line), f)) {
-        line_num++;
-        int only_space = 1;
-        for (char *p = line; *p; p++) {
-            if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') {
-                only_space = 0;
-                break;
-            }
-        }
-        if (only_space) continue;
+    total_records = 0;
+    record_num = 0;
 
-        char comp[32];
-        int t;
-        float x;
-        int n = sscanf(line, "%31s %d %f", comp, &t, &x);
-        if (n != 3) {
-            printf("Ошибка в строке %d: неверный формат записи (ожидается: <компонент> <T> <X>)\n", line_num);
-            fclose(f);
+    while (fscanf(file, "%15s", comp) == 1) {
+        record_num++;
+
+        if (fscanf(file, "%d %f", &t, &x) != 2) {
+            printf("Ошибка в записи %d: неверный формат (<компонент> <T> <X>)\n", record_num);
+            fclose(file);
+            return 0;
+        }
+
+        ch = fgetc(file);
+        while (ch == ' ' || ch == '\t' || ch == '\r') {
+            ch = fgetc(file);
+        }
+        if (ch != '\n' && ch != EOF) {
+            printf("Ошибка в записи %d: лишние символы в строке\n", record_num);
+            fclose(file);
             return 0;
         }
 
         if (t < 1 || t > N) {
-            printf("Ошибка в строке %d: время T=%d вне диапазона 1..%d\n", line_num, t, N);
-            fclose(f);
+            printf("Ошибка в записи %d: время T=%d вне диапазона 1..%d\n", record_num, t, N);
+            fclose(file);
             return 0;
         }
-
-        int c = -1;
-        for (int i = 0; i < M; i++) {
+        c = -1;
+        for (i = 0; i < M; i++) {
             if (strcmp(comp, names[i]) == 0) {
                 c = i;
                 break;
             }
         }
         if (c < 0) {
-            printf("Ошибка в строке %d: неизвестный компонент '%s'\n", line_num, comp);
-            fclose(f);
+            printf("Ошибка в записи %d: неизвестный компонент '%s'\n", record_num, comp);
+            fclose(file);
             return 0;
         }
-
         if (filled[c][t - 1]) {
-            printf("Ошибка в строке %d: дублирующая запись для компонента %s в время T=%d\n", line_num, comp, t);
-            fclose(f);
+            printf("Ошибка в записи %d: дубликат (%s, T=%d)\n", record_num, comp, t);
+            fclose(file);
             return 0;
         }
-
         filled[c][t - 1] = 1;
         series[c].x[t - 1] = x;
         times[t - 1] = t;
         total_records++;
     }
 
-    fclose(f);
-
+    fclose(file);
     if (total_records == 0) {
         printf("Ошибка: файл пуст или не содержит корректных записей\n");
         return 0;
     }
-
     if (total_records != M * N) {
         printf("Ошибка: ожидалось %d записей, получено %d\n", M * N, total_records);
-        for (int c = 0; c < M; c++) {
-            for (int i = 0; i < N; i++) {
+        for (c = 0; c < M; c++) {
+            for (i = 0; i < N; i++) {
                 if (!filled[c][i]) {
                     printf("  Отсутствует: компонент %s, T=%d\n", names[c], i + 1);
                 }
@@ -184,50 +178,55 @@ static int read_series(const char *filename, Series series[M], int times[N]) {
     return 1;
 }
 
-static float compute_q(const Series *s, int i, int k) {
-    if (s == NULL || i - k < 0 || i >= N) {
+
+float compute_q(const Series *ptr_series, int index, int k) {
+    if (ptr_series == NULL || k <= 0 || index - k < 0 || index >= N) {
         return 0.0f;
     }
 
-    return s->x[i] - s->x[i - k];
+    return ptr_series->x[index] - ptr_series->x[index - k];
 }
 
-static StateCode classify_state(float q, float limit) {
+
+int classify_state(float q, float limit) {
     if (q < -limit - EPS) {
         return STATE_DECREASE;
-    }
-    if (q > limit + EPS) {
+    } else if (q > limit + EPS) {
         return STATE_INCREASE;
     }
     return STATE_NORMAL;
 }
 
-static const char* state_name(StateCode s) {
-    switch (s) {
-        case STATE_DECREASE:
-            return "СНИЖЕНИЕ";
-        case STATE_INCREASE:
-            return "РОСТ";
-        case STATE_NORMAL:
-        default:
-            return "НОРМА";
+
+const char *state_name(int state) {
+    const char *result;
+
+    switch (state) {
+    case STATE_DECREASE:
+        result = "СНИЖЕНИЕ";
+        break;
+    case STATE_INCREASE:
+        result = "РОСТ";
+        break;
+    case STATE_NORMAL:
+    default:
+        result = "НОРМА";
+        break;
     }
+
+    return result;
 }
 
-static int check_incidents(const Series series[M], const int times[N],
-                           Incident *out_incidents, int max_incidents) {
-    int found = 0;
-    int i, c;
-    int abnormal;
-    int first_component;
-    StateCode first_type;
-    float first_q;
+int check_incidents(const Series series[M], const int times[N],
+                    Incident *ptr_incidents, int max_incidents) {
+    int found, i, c, abnormal, first_component, first_type, st;
+    float first_q, q;
 
-    if (series == NULL || times == NULL ||
-        out_incidents == NULL || max_incidents <= 0) {
+    if (series == NULL || times == NULL || ptr_incidents == NULL || max_incidents <= 0) {
         return 0;
     }
 
+    found = 0;
     for (i = K; i < N; i++) {
         abnormal = 0;
         first_component = -1;
@@ -235,12 +234,11 @@ static int check_incidents(const Series series[M], const int times[N],
         first_q = 0.0f;
 
         for (c = 0; c < M; c++) {
-            float q = compute_q(&series[c], i, K);
-            StateCode st = classify_state(q, L);
+            q = compute_q(&series[c], i, K);
+            st = classify_state(q, L);
 
             if (st != STATE_NORMAL) {
                 abnormal = 1;
-
                 if (first_component < 0) {
                     first_component = c;
                     first_type = st;
@@ -250,10 +248,10 @@ static int check_incidents(const Series series[M], const int times[N],
         }
 
         if (abnormal && found < max_incidents) {
-            out_incidents[found].time = times[i];
-            out_incidents[found].component = first_component;
-            out_incidents[found].type = first_type;
-            out_incidents[found].value = first_q;
+            ptr_incidents[found].time = times[i];
+            ptr_incidents[found].component = first_component;
+            ptr_incidents[found].type = first_type;
+            ptr_incidents[found].value = first_q;
             found++;
         }
     }

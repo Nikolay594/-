@@ -95,8 +95,12 @@ typedef struct {
 
 ### 4. Блок-схема
 
+<img width="540" height="1050" alt="scheme_check_incidents" src="https://github.com/user-attachments/assets/0b46472e-0521-4dd7-b868-fc7007770b4b" />
 
-<img width="1298" height="6292" alt="scheme" src="https://github.com/user-attachments/assets/32aab271-7c79-43bb-941d-97f4b83667f5" />
+<img width="560" height="1560" alt="scheme_main" src="https://github.com/user-attachments/assets/6ea810ab-e3d0-405d-b2f4-5d02d8194efa" />
+
+<img width="610" height="1210" alt="scheme_read_series" src="https://github.com/user-attachments/assets/d273b0f7-0fde-4b3f-959e-e7e981729ee2" />
+
 
 ---
 
@@ -221,37 +225,8 @@ API 3 44.7
 
 Вывод программы для приведённого тестового набора `telemetry.txt`:
 
-```text
-Программа контроля облачной инфраструктуры.
-Назначение: анализ телеметрии компонентов API, GPU, WEB из файла telemetry.txt.
+<img width="864" height="583" alt="output_screenshot" src="https://github.com/user-attachments/assets/0e6d4020-37be-416f-8a1c-f9cda5d87730" />
 
-Производный показатель Q[i] = X[i] - X[i-2], L = 1.0
-
-Состояния: Q < -L -> СНИЖЕНИЕ; |Q| <= L -> НОРМА; Q > L -> РОСТ.
-Правило инцидента: Incident(t) = (state_API != НОРМА) OR (state_GPU != НОРМА) OR (state_WEB != НОРМА).
-
-Компонент API:
-  t=3  X[i]=44.70  X[i-k]=43.70  Q=1.00  НОРМА
-  t=4  X[i]=50.60  X[i-k]=44.20  Q=6.40  РОСТ
-  t=5  X[i]=51.10  X[i-k]=44.70  Q=6.40  РОСТ
-
-Компонент GPU:
-  t=3  X[i]=55.20  X[i-k]=53.80  Q=1.40  РОСТ
-  t=4  X[i]=53.20  X[i-k]=57.20  Q=-4.00  СНИЖЕНИЕ
-  t=5  X[i]=51.20  X[i-k]=55.20  Q=-4.00  СНИЖЕНИЕ
-
-Компонент WEB:
-  t=3  X[i]=30.60  X[i-k]=32.00  Q=-1.40  СНИЖЕНИЕ
-  t=4  X[i]=35.20  X[i-k]=31.30  Q=3.90  РОСТ
-  t=5  X[i]=34.50  X[i-k]=30.60  Q=3.90  РОСТ
-
-Зафиксировано инцидентов (временных точек с отклонением хотя бы у одного компонента): 3
-  t=3: компонент GPU, Q=1.40, состояние РОСТ
-  t=4: компонент API, Q=6.40, состояние РОСТ
-  t=5: компонент API, Q=6.40, состояние РОСТ
-```
-
----
 
 ### 10. Сравнение с ручным расчётом
 

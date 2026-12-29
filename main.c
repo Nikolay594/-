@@ -6,9 +6,8 @@
 
 int main(void) {
     Series series[M];           // телеметрия компонентов
-    int times[N];               // номера отсчётов времени
     Incident incidents[M * N];  // список зафиксированных инцидентов
-    int status, err_record, total_records;
+    ReadInfo info;
     int inc_count, c, i, st;
     float q;
 
@@ -17,9 +16,9 @@ int main(void) {
     printf("Программа контроля облачной инфраструктуры.\n");
     printf("Назначение: анализ телеметрии компонентов API, GPU, WEB из файла %s.\n\n", DATA_FILE);
 
-    status = read_series(DATA_FILE, series, times, &err_record, &total_records);
-    if (status != READ_OK) {
-        switch (status) {
+    info = read_series(DATA_FILE, series);
+    if (info.status != READ_OK) {
+        switch (info.status) {
         case READ_ERR_ARGS:
             printf("Ошибка: переданы некорректные параметры функции чтения.\n");
             break;
@@ -27,31 +26,31 @@ int main(void) {
             printf("Ошибка: не удалось открыть файл %s.\n", DATA_FILE);
             break;
         case READ_ERR_FORMAT:
-            printf("Ошибка в записи %d: неверный формат (<компонент> <T> <X>).\n", err_record);
+            printf("Ошибка в записи %d: неверный формат (<компонент> <T> <X>).\n", info.record_num);
             break;
         case READ_ERR_EXTRA_CHARS:
-            printf("Ошибка в записи %d: лишние символы в строке.\n", err_record);
+            printf("Ошибка в записи %d: лишние символы в строке.\n", info.record_num);
             break;
         case READ_ERR_TIME_RANGE:
-            printf("Ошибка в записи %d: время T вне диапазона 1..%d.\n", err_record, N);
+            printf("Ошибка в записи %d: время T вне диапазона 1..%d.\n", info.record_num, N);
             break;
         case READ_ERR_COMPONENT:
-            printf("Ошибка в записи %d: неизвестный код компонента.\n", err_record);
+            printf("Ошибка в записи %d: неизвестный код компонента.\n", info.record_num);
             break;
         case READ_ERR_DUPLICATE:
-            printf("Ошибка в записи %d: дублирующая запись (компонент, T).\n", err_record);
+            printf("Ошибка в записи %d: дублирующая запись (компонент, T).\n", info.record_num);
             break;
         case READ_ERR_EMPTY:
             printf("Ошибка: файл %s пуст.\n", DATA_FILE);
             break;
         case READ_ERR_INCOMPLETE:
-            printf("Ошибка: ожидалось %d записей, получено %d.\n", M * N, total_records);
+            printf("Ошибка: ожидалось %d записей, получено %d.\n", M * N, info.total);
             break;
         case READ_ERR_OVERFLOW:
             printf("Ошибка: записей в файле больше допустимого (%d).\n", M * N);
             break;
         default:
-            printf("Ошибка чтения данных из файла %s (код %d).\n", DATA_FILE, status);
+            printf("Ошибка чтения данных из файла %s (код %d).\n", DATA_FILE, info.status);
             break;
         }
         return 1;
@@ -67,12 +66,12 @@ int main(void) {
             q = compute_q(&series[c], i, K);
             st = classify_state(q, L);
             printf("  t=%d  X[i]=%.2f  X[i-k]=%.2f  Q=%.2f  %s\n",
-                   times[i], series[c].x[i], series[c].x[i - K], q, state_name(st));
+                   i + 1, series[c].x[i], series[c].x[i - K], q, state_name(st));
         }
         printf("\n");
     }
 
-    inc_count = check_incidents(series, times, incidents, M * N);
+    inc_count = check_incidents(series, incidents, M * N);
     printf("Зафиксировано инцидентов (временных точек с отклонением хотя бы у одного компонента): %d\n", inc_count);
 
     for (i = 0; i < inc_count; i++) {

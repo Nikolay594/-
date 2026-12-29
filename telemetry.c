@@ -1,51 +1,29 @@
-﻿/*
- * Реализация модуля обработки телеметрии (вариант 17).
- * Функции модуля не выполняют консольный ввод-вывод:
- * диагностические сообщения печатает вызывающая функция main().
- */
-
 #define _CRT_SECURE_NO_DEPRECATE
 
 #include <stdio.h>
 #include <string.h>
 #include "telemetry.h"
 
-/*
- * Назначение: считывает телеметрию из файла и проверяет корректность данных.
- * Параметры:
- *   filename - путь к входному файлу;
- *   series - массив структур телеметрии компонентов;
- *   times - массив номеров отсчётов времени;
- *   out_record_num - адрес переменной для номера проблемной записи (может быть NULL);
- *   out_total - адрес переменной для числа считанных записей (может быть NULL).
- * Возвращает: READ_OK (0) при успехе, иначе код ошибки READ_ERR_*.
- */
-int read_series(const char *filename,
-                Series series[M],
-                int times[N],
-                int *out_record_num,
-                int *out_total) {
+//считывает телеметрию из файла и проверяет корректность данных
+ReadInfo read_series(const char *filename, Series series[M])
+{
     FILE *file;
+    ReadInfo info = { READ_OK, 0, 0 };
     const char *names[M] = { "API", "GPU", "WEB" };
     int filled[M][N] = { 0 };
     char comp[NAME_LEN];
     int total_records, record_num, c, i, t, ch;
     float x;
 
-    if (out_record_num != NULL) {
-        *out_record_num = 0;
-    }
-    if (out_total != NULL) {
-        *out_total = 0;
-    }
-
-    if (filename == NULL || series == NULL || times == NULL) {
-        return READ_ERR_ARGS;
+    if (filename == NULL || series == NULL) {
+        info.status = READ_ERR_ARGS;
+        return info;
     }
 
     file = fopen(filename, "r");
     if (file == NULL) {
-        return READ_ERR_OPEN;
+        info.status = READ_ERR_OPEN;
+        return info;
     }
 
     for (c = 0; c < M; c++) {
@@ -54,29 +32,25 @@ int read_series(const char *filename,
             series[c].x[i] = 0.0f;
         }
     }
-    for (i = 0; i < N; i++) {
-        times[i] = 0;
-    }
 
     total_records = 0;
     record_num = 0;
 
     while (record_num <= M * N && fscanf(file, "%15s", comp) == 1) {
         record_num++;
-        if (out_record_num != NULL) {
-            *out_record_num = record_num;
-        }
+        info.record_num = record_num;
+
         if (record_num > M * N) {
             fclose(file);
-            if (out_total != NULL) {
-                *out_total = total_records;
-            }
-            return READ_ERR_OVERFLOW;
+            info.total = total_records;
+            info.status = READ_ERR_OVERFLOW;
+            return info;
         }
 
         if (fscanf(file, "%d %f", &t, &x) != 2) {
             fclose(file);
-            return READ_ERR_FORMAT;
+            info.status = READ_ERR_FORMAT;
+            return info;
         }
 
         ch = fgetc(file);
@@ -85,12 +59,14 @@ int read_series(const char *filename,
         }
         if (ch != '\n' && ch != EOF) {
             fclose(file);
-            return READ_ERR_EXTRA_CHARS;
+            info.status = READ_ERR_EXTRA_CHARS;
+            return info;
         }
 
         if (t < 1 || t > N) {
             fclose(file);
-            return READ_ERR_TIME_RANGE;
+            info.status = READ_ERR_TIME_RANGE;
+            return info;
         }
 
         c = -1;
@@ -102,59 +78,49 @@ int read_series(const char *filename,
         }
         if (c < 0) {
             fclose(file);
-            return READ_ERR_COMPONENT;
+            info.status = READ_ERR_COMPONENT;
+            return info;
         }
 
         if (filled[c][t - 1]) {
             fclose(file);
-            return READ_ERR_DUPLICATE;
+            info.status = READ_ERR_DUPLICATE;
+            return info;
         }
 
         filled[c][t - 1] = 1;
         series[c].x[t - 1] = x;
-        times[t - 1] = t;
         total_records++;
     }
 
     fclose(file);
-    if (out_total != NULL) {
-        *out_total = total_records;
-    }
+    info.total = total_records;
 
     if (total_records == 0) {
-        return READ_ERR_EMPTY;
+        info.status = READ_ERR_EMPTY;
+        return info;
     }
     if (total_records != M * N) {
-        return READ_ERR_INCOMPLETE;
+        info.status = READ_ERR_INCOMPLETE;
+        return info;
     }
 
-    return READ_OK;
+    return info;
 }
 
-/*
- * Назначение: вычисляет производный показатель Q[i] = X[i] - X[i - k].
- * Параметры:
- *   ptr_series - указатель на структуру компонента;
- *   index - индекс текущего отсчёта;
- *   k - период сравнения.
- * Возвращает: значение Q или 0.0f при некорректных параметрах.
- */
-float compute_q(const Series *ptr_series, int index, int k) {
+//вычисляет производный показатель Q[i] = X[i] - X[i - k]
+float compute_q(const Series *ptr_series, int index, int k) 
+{
     if (ptr_series == NULL || k <= 0 || index - k < 0 || index >= N) {
         return 0.0f;
     }
 
-    return ptr_series->x[index] - ptr_series->x[index - k];
+    return ptr_series->x[index] - ptr_series->x[index - k]; //(*ptr_series).x[index])
 }
 
-/*
- * Назначение: классифицирует состояние компонента по значению Q и порогу limit.
- * Параметры:
- *   q - значение производного показателя;
- *   limit - пороговое значение L.
- * Возвращает: STATE_DECREASE, STATE_NORMAL или STATE_INCREASE.
- */
-int classify_state(float q, float limit) {
+//классифицирует состояние компонента по значению Q и порогу limit
+int classify_state(float q, float limit) 
+{
     if (q < -limit - EPS) {
         return STATE_DECREASE;
     } else if (q > limit + EPS) {
@@ -163,13 +129,9 @@ int classify_state(float q, float limit) {
     return STATE_NORMAL;
 }
 
-/*
- * Назначение: преобразует код состояния компонента в текстовое название.
- * Параметры:
- *   state - код состояния (STATE_DECREASE, STATE_NORMAL, STATE_INCREASE).
- * Возвращает: указатель на строку с названием состояния.
- */
-const char *state_name(int state) {
+//преобразует код состояния компонента в текстовое название
+const char *state_name(int state) 
+{
     const char *result;
 
     switch (state) {
@@ -188,23 +150,13 @@ const char *state_name(int state) {
     return result;
 }
 
-/*
- * Назначение: определяет инциденты по правилу OR на отсчётах от K до N - 1.
- * Параметры:
- *   series - массив структур телеметрии компонентов;
- *   times - массив номеров отсчётов времени;
- *   ptr_incidents - массив для записи найденных инцидентов;
- *   max_incidents - максимальное число сохраняемых инцидентов.
- * Возвращает: количество зафиксированных инцидентов.
- */
-int check_incidents(const Series series[M],
-                    const int times[N],
-                    Incident *ptr_incidents,
-                    int max_incidents) {
+//определяет инциденты по правилу OR на отсчётах от K до N - 1
+int check_incidents(const Series series[M], Incident *ptr_incidents, int max_incidents)
+{
     int found, i, c, abnormal, first_component, first_type, st;
     float first_q, q;
 
-    if (series == NULL || times == NULL || ptr_incidents == NULL || max_incidents <= 0) {
+    if (series == NULL || ptr_incidents == NULL || max_incidents <= 0) {
         return 0;
     }
 
@@ -230,7 +182,7 @@ int check_incidents(const Series series[M],
         }
 
         if (abnormal && found < max_incidents) {
-            ptr_incidents[found].time = times[i];
+            ptr_incidents[found].time = i + 1;
             ptr_incidents[found].component = first_component;
             ptr_incidents[found].type = first_type;
             ptr_incidents[found].value = first_q;
